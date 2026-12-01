@@ -105,6 +105,25 @@ export interface HazardAssessment {
 export type OutcomeType = 'NO_SURVEILLANCE' | 'SURVEILLANCE_REQUIRED' | 'SPECIALIST_REVIEW_REQUIRED'
 export type ExposureEffectiveness = 'highly_effective' | 'generally_effective' | 'limited_variable' | 'minimal_ineffective'
 export type CredibleExposure = 'TRUE' | 'FALSE' | 'UNCERTAIN'
+export type AuditEventType =
+  | 'PROFILE_CREATED'
+  | 'PROFILE_UPDATED'
+  | 'PROFILE_SUBMITTED'
+  | 'REVIEW_STATUS_CHANGED'
+
+export interface ReviewAuditEvent {
+  id: string
+  timestamp: string
+  eventType: AuditEventType
+  fromReviewStatus?: ReviewStatus
+  toReviewStatus?: ReviewStatus
+  note?: string
+}
+
+export interface ReviewUpdateResult {
+  ok: boolean
+  message?: string
+}
 
 export interface SurveillanceItem {
   type: string
@@ -163,4 +182,5 @@ export interface RoleProfile {
   inputModel?: InputLayerContract
   decisionOutput?: DecisionOutput
   finalOutput?: StandardOutputObject
+  auditTrail?: ReviewAuditEvent[]
 }

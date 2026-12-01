@@ -1,41 +1,187 @@
 import { create } from 'zustand'
 import { demoProfiles } from '../data/mockData'
-import type { RoleProfile, ReviewStatus } from '../types'
+import type { ReviewAuditEvent, ReviewStatus, ReviewUpdateResult, RoleProfile } from '../types'
+
+const storageKey = 'oh-workbench-profiles-v1'
+
+function nowIso(): string {
+  return new Date().toISOString()
+}
+
+function createAuditId(): string {
+  return `audit-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`
+}
+
+function appendAudit(profile: RoleProfile, event: Omit<ReviewAuditEvent, 'id' | 'timestamp'>): RoleProfile {
+  const entry: ReviewAuditEvent = {
+    id: createAuditId(),
+    timestamp: nowIso(),
+    ...event,
+  }
+  return {
+    ...profile,
+    auditTrail: [...(profile.auditTrail ?? []), entry],
+  }
+}
+
+function cloneProfiles(profiles: RoleProfile[]): RoleProfile[] {
+  return JSON.parse(JSON.stringify(profiles)) as RoleProfile[]
+}
+
+function getStorage(): Pick<Storage, 'getItem' | 'setItem'> | undefined {
+  if (typeof globalThis === 'undefined') return undefined
+  const candidate = (globalThis as { localStorage?: unknown }).localStorage
+  if (!candidate || typeof candidate !== 'object') return undefined
+
+  const storage = candidate as {
+    getItem?: unknown
+    setItem?: unknown
+  }
+
+  if (typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return undefined
+  return storage as Pick<Storage, 'getItem' | 'setItem'>
+}
+
+function loadProfiles(): RoleProfile[] {
+  const storage = getStorage()
+  if (!storage) return cloneProfiles(demoProfiles)
+
+  const raw = storage.getItem(storageKey)
+  if (!raw) return cloneProfiles(demoProfiles)
+
+  try {
+    const parsed = JSON.parse(raw) as RoleProfile[]
+    return Array.isArray(parsed) ? parsed : cloneProfiles(demoProfiles)
+  } catch {
+    return cloneProfiles(demoProfiles)
+  }
+}
+
+function persistProfiles(profiles: RoleProfile[]): void {
+  const storage = getStorage()
+  if (!storage) return
+  storage.setItem(storageKey, JSON.stringify(profiles))
+}
+
+function isValidReviewTransition(current: ReviewStatus, next: ReviewStatus): boolean {
+  if (current === 'Pending review') return ['Approved', 'Clarification requested', 'Specialist review'].includes(next)
+  if (current === 'Specialist review') return ['Approved', 'Clarification requested'].includes(next)
+  return false
+}
+
+function statusFromReviewStatus(reviewStatus: ReviewStatus, existing: RoleProfile['status']): RoleProfile['status'] {
+  if (reviewStatus === 'Approved') return 'Approved'
+  if (reviewStatus === 'Clarification requested') return 'Clarification requested'
+  if (reviewStatus === 'Specialist review') return 'Specialist review'
+  return existing
+}
 
 interface WorkbenchState {
   profiles: RoleProfile[]
+  lastReviewError?: string
   saveProfile: (profile: RoleProfile) => void
-  updateReview: (id: string, reviewStatus: ReviewStatus, clinicalNotes?: string) => void
+  updateReview: (id: string, reviewStatus: ReviewStatus, clinicalNotes?: string) => ReviewUpdateResult
+  clearReviewError: () => void
 }
 
 export const useWorkbenchStore = create<WorkbenchState>((set) => ({
-  profiles: demoProfiles,
+  profiles: loadProfiles(),
+  lastReviewError: undefined,
   saveProfile: (profile) =>
-    set((state) => ({
-      profiles: state.profiles.some((item) => item.id === profile.id)
-        ? state.profiles.map((item) => (item.id === profile.id ? profile : item))
-        : [profile, ...state.profiles],
-    })),
-  updateReview: (id, reviewStatus, clinicalNotes) =>
-    set((state) => ({
-      profiles: state.profiles.map((profile) =>
-        profile.id === id
-          ? {
-              ...profile,
-              reviewStatus,
-              status:
-                reviewStatus === 'Approved'
-                  ? 'Approved'
-                  : reviewStatus === 'Clarification requested'
-                    ? 'Clarification requested'
-                    : reviewStatus === 'Specialist review'
-                      ? 'Specialist review'
-                      : profile.status,
-              clinicalNotes,
-              specialistReviewRequired:
-                reviewStatus === 'Specialist review' || profile.specialistReviewRequired,
-            }
-          : profile,
-      ),
-    })),
+    set((state) => {
+      const existing = state.profiles.find((item) => item.id === profile.id)
+      const merged: RoleProfile = existing
+        ? {
+            ...profile,
+            auditTrail: profile.auditTrail ?? existing.auditTrail ?? [],
+          }
+        : {
+            ...profile,
+            auditTrail: profile.auditTrail ?? [],
+          }
+
+      let nextProfile = appendAudit(merged, {
+        eventType: existing ? 'PROFILE_UPDATED' : 'PROFILE_CREATED',
+      })
+
+      if (profile.status === 'Submitted' && existing?.status !== 'Submitted') {
+        nextProfile = appendAudit(nextProfile, {
+          eventType: 'PROFILE_SUBMITTED',
+          fromReviewStatus: existing?.reviewStatus,
+          toReviewStatus: profile.reviewStatus,
+        })
+      }
+
+      const profiles = existing
+        ? state.profiles.map((item) => (item.id === profile.id ? nextProfile : item))
+        : [nextProfile, ...state.profiles]
+
+      persistProfiles(profiles)
+
+      return {
+        profiles,
+      }
+    }),
+  updateReview: (id, reviewStatus, clinicalNotes) => {
+    let result: ReviewUpdateResult = { ok: false, message: 'Profile not found.' }
+
+    set((state) => {
+      const profile = state.profiles.find((item) => item.id === id)
+      if (!profile) {
+        result = { ok: false, message: 'Profile not found.' }
+        return { lastReviewError: result.message }
+      }
+
+      if (!isValidReviewTransition(profile.reviewStatus, reviewStatus)) {
+        result = {
+          ok: false,
+          message:
+            profile.reviewStatus === 'Specialist review'
+              ? 'Specialist review must be resolved to Approved or Clarification requested.'
+              : 'Only pending reviews can be actioned.',
+        }
+        return { lastReviewError: result.message }
+      }
+
+      if (
+        reviewStatus === 'Approved' &&
+        profile.decisionOutput?.specialist_review_required &&
+        profile.reviewStatus !== 'Specialist review'
+      ) {
+        result = {
+          ok: false,
+          message: 'This profile requires specialist review before approval.',
+        }
+        return { lastReviewError: result.message }
+      }
+
+      const updatedProfile = appendAudit(
+        {
+          ...profile,
+          reviewStatus,
+          status: statusFromReviewStatus(reviewStatus, profile.status),
+          clinicalNotes,
+          specialistReviewRequired:
+            reviewStatus === 'Specialist review' || profile.specialistReviewRequired,
+        },
+        {
+          eventType: 'REVIEW_STATUS_CHANGED',
+          fromReviewStatus: profile.reviewStatus,
+          toReviewStatus: reviewStatus,
+          note: clinicalNotes,
+        },
+      )
+
+      const profiles = state.profiles.map((item) => (item.id === id ? updatedProfile : item))
+      persistProfiles(profiles)
+      result = { ok: true }
+      return {
+        profiles,
+        lastReviewError: undefined,
+      }
+    })
+
+    return result
+  },
+  clearReviewError: () => set({ lastReviewError: undefined }),
 }))

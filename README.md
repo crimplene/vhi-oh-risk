@@ -31,6 +31,9 @@ npm run lint
 - Functional assessment level assignment
 - Mock rule-based clinical recommendations
 - Clinical review actions: approve, request clarification, or specialist review
+- Specialist review resolution rules (must resolve to approved/clarification)
+- Profile audit trail for save/submit/review events
 - Hazard catalogue and seeded Maintenance Technician scenario
+- Local browser persistence via localStorage
 
-All data is mocked and held in memory. The application does not use a database, API, authentication, or persistence. Recommendations are demonstrations only and are not clinical advice.
+All data is mocked and stored locally in browser localStorage for this POC. The application does not use a database, API, or authentication. Recommendations are demonstrations only and are not clinical advice.

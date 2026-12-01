@@ -500,6 +500,19 @@ function ProfileDetails() {
     <div className="wizard-back"><Button component={Link} to="/profiles" startIcon={<ChevronLeft />} color="inherit">Back to profiles</Button></div>
     <PageHeading eyebrow="ROLE PROFILE" title={profile.name} description={profile.description} action={<Stack direction="row" spacing={1}><StatusChip status={profile.status} /><Button variant="outlined" onClick={() => navigate(`/profiles/${profile.id}/edit`)}>Edit profile</Button></Stack>} />
   <div className="details-grid"><Card><CardContent><Typography variant="h6">Role & modifiers</Typography><div className="detail-block"><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{profile.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div className="detail-block"><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{profile.modifiers.length ? profile.modifiers.map((item) => <Chip key={item} label={item} size="small" variant="outlined" />) : 'None selected'}</div></div><div className="assessment-metrics"><span><small>Risk score</small><strong>{profile.riskScore}</strong></span><span><small>Functional level</small><strong>{profile.functionalAssessmentLevel}</strong></span><span><small>Specialist review</small><strong>{profile.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{profile.decisionOutput && <div className="detail-block"><span className="summary-label">OUTCOME TYPE</span><strong>{profile.decisionOutput.outcome_type}</strong></div>}{profile.finalOutput && <div className="detail-block"><span className="summary-label">OUTPUT OBJECT</span><strong>{profile.finalOutput.output_version}</strong><p>Generated: {new Date(profile.finalOutput.generated_at).toLocaleString('en-GB')}</p></div>}</CardContent></Card><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Clinical recommendations</Typography>{profile.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}{profile.decisionOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Decision rationale</Typography>{profile.decisionOutput.rationale.slice(0, 5).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}{profile.finalOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Triggered actions</Typography>{profile.finalOutput.triggered_actions.slice(0, 6).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}</CardContent></Card></div>
+    <Card sx={{ mt: 2 }}>
+      <CardContent>
+        <Typography variant="h6" sx={{ mb: 1.5 }}>Audit trail</Typography>
+        {profile.auditTrail?.length ? profile.auditTrail.slice().reverse().map((entry) => (
+          <div className="recommendation-line" key={entry.id}>
+            <VerifiedOutlined />
+            {new Date(entry.timestamp).toLocaleString('en-GB')} · {entry.eventType}
+            {entry.fromReviewStatus && entry.toReviewStatus ? ` (${entry.fromReviewStatus} → ${entry.toReviewStatus})` : ''}
+            {entry.note ? ` · ${entry.note}` : ''}
+          </div>
+        )) : <Typography color="text.secondary">No audit events recorded yet.</Typography>}
+      </CardContent>
+    </Card>
     <Card sx={{ mt: 2 }}><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Hazard assessment</Typography><HazardTable hazards={profile.hazards} /></CardContent></Card>
   </>
 }
@@ -517,14 +530,18 @@ function HazardTable({ hazards }: { hazards: HazardAssessment[] }) {
 function ReviewsPage() {
   const profiles = useWorkbenchStore((state) => state.profiles)
   const updateReview = useWorkbenchStore((state) => state.updateReview)
+  const lastReviewError = useWorkbenchStore((state) => state.lastReviewError)
+  const clearReviewError = useWorkbenchStore((state) => state.clearReviewError)
   const [selected, setSelected] = useState<RoleProfile | null>(null)
   const [note, setNote] = useState('')
   const reviewable = profiles.filter((profile) => profile.status !== 'Draft')
   const handleAction = (reviewStatus: ReviewStatus) => {
     if (!selected) return
-    updateReview(selected.id, reviewStatus, note.trim() || undefined)
+    const result = updateReview(selected.id, reviewStatus, note.trim() || undefined)
+    if (!result.ok) return
     setSelected(null)
     setNote('')
+    clearReviewError()
   }
   const columns: GridColDef<RoleProfile>[] = [
     { field: 'name', headerName: 'PROFILE', flex: 1.3, minWidth: 180, renderCell: (params) => <strong className="grid-profile-name">{params.value}</strong> },
@@ -532,13 +549,28 @@ function ReviewsPage() {
     { field: 'riskScore', headerName: 'RISK SCORE', width: 120, renderCell: (params) => <strong>{params.value}</strong> },
     { field: 'reviewStatus', headerName: 'REVIEW STATUS', width: 190, renderCell: (params) => <StatusChip status={params.value as ReviewStatus} /> },
     { field: 'submittedAt', headerName: 'SUBMITTED', width: 140, renderCell: (params) => params.value ? new Date(params.value as string).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—' },
-    { field: 'actions', headerName: '', width: 125, sortable: false, renderCell: (params) => <Button size="small" variant={params.row.reviewStatus === 'Pending review' ? 'contained' : 'outlined'} disabled={params.row.reviewStatus !== 'Pending review'} onClick={() => setSelected(params.row)}>Review</Button> },
+    {
+      field: 'actions',
+      headerName: '',
+      width: 125,
+      sortable: false,
+      renderCell: (params) => {
+        const actionable = params.row.reviewStatus === 'Pending review' || params.row.reviewStatus === 'Specialist review'
+        return <Button size="small" variant={actionable ? 'contained' : 'outlined'} disabled={!actionable} onClick={() => {
+          setSelected(params.row)
+          clearReviewError()
+        }}>{params.row.reviewStatus === 'Specialist review' ? 'Resolve' : 'Review'}</Button>
+      },
+    },
   ]
   return <>
     <PageHeading eyebrow="CLINICAL WORKSPACE" title="Clinical reviews" description="Review submitted role profiles and record a clear clinical outcome." />
     <div className="review-banner"><div className="summary-icon"><AssignmentTurnedInOutlined /></div><div><strong>{profiles.filter((profile) => profile.reviewStatus === 'Pending review').length} profiles awaiting review</strong><p>Prioritise profiles with elevated risk scores or specialist review indicators.</p></div></div>
     <Card><CardContent className="table-card-content"><div className="table-toolbar"><div><Typography variant="h6">Submitted profiles</Typography><Typography variant="body2" color="text.secondary">All profiles sent for clinical review</Typography></div><Chip label={`${reviewable.length} profiles`} className="soft-chip" /></div><DataGrid rows={reviewable} columns={columns} getRowId={(row) => row.id} autoHeight hideFooter disableRowSelectionOnClick sx={{ border: 0, '& .MuiDataGrid-columnHeaders': { background: '#f8faf9' }, '& .MuiDataGrid-columnHeaderTitle': { fontSize: 10, fontWeight: 750, color: '#81908d', letterSpacing: '.08em' }, '& .MuiDataGrid-columnSeparator': { display: 'none' } }} /></CardContent></Card>
-    <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} maxWidth="md" fullWidth><DialogTitle>Clinical review · {selected?.name}</DialogTitle><DialogContent dividers>{selected && <><div className="dialog-profile-summary"><div><span className="summary-label">ROLE DESCRIPTION</span><p>{selected.description || 'No role description provided.'}</p></div><div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{selected.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{selected.modifiers.length ? selected.modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : 'None selected'}</div></div></div><div className="dialog-profile-meta"><StatusChip status={selected.reviewStatus} /><span>Risk score <strong>{selected.riskScore}</strong></span><span>Functional assessment <strong>Level {selected.functionalAssessmentLevel}</strong></span><span>Specialist review <strong>{selected.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div><Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Hazards and controls</Typography><HazardTable hazards={selected.hazards} /><Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Mock recommendations</Typography>{selected.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}<TextField label="Clinical notes" multiline minRows={3} fullWidth sx={{ mt: 2 }} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add context for the decision (optional)" /></>}</DialogContent><DialogActions className="dialog-actions"><Button onClick={() => handleAction('Clarification requested')} color="warning">Request clarification</Button><Button onClick={() => handleAction('Specialist review')} color="secondary">Specialist review</Button><Button variant="contained" onClick={() => handleAction('Approved')}>Approve</Button></DialogActions></Dialog>
+    <Dialog open={Boolean(selected)} onClose={() => {
+      setSelected(null)
+      clearReviewError()
+    }} maxWidth="md" fullWidth><DialogTitle>Clinical review · {selected?.name}</DialogTitle><DialogContent dividers>{selected && <><div className="dialog-profile-summary"><div><span className="summary-label">ROLE DESCRIPTION</span><p>{selected.description || 'No role description provided.'}</p></div><div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{selected.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{selected.modifiers.length ? selected.modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : 'None selected'}</div></div></div><div className="dialog-profile-meta"><StatusChip status={selected.reviewStatus} /><span>Risk score <strong>{selected.riskScore}</strong></span><span>Functional assessment <strong>Level {selected.functionalAssessmentLevel}</strong></span><span>Specialist review <strong>{selected.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{lastReviewError && <Alert severity="error" sx={{ mt: 2 }}>{lastReviewError}</Alert>}<Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Hazards and controls</Typography><HazardTable hazards={selected.hazards} /><Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Mock recommendations</Typography>{selected.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}<TextField label="Clinical notes" multiline minRows={3} fullWidth sx={{ mt: 2 }} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add context for the decision (optional)" /></>}</DialogContent><DialogActions className="dialog-actions"><Button onClick={() => handleAction('Clarification requested')} color="warning">Request clarification</Button><Button onClick={() => handleAction('Specialist review')} color="secondary" disabled={selected?.reviewStatus === 'Specialist review'}>Specialist review</Button><Button variant="contained" onClick={() => handleAction('Approved')}>Approve</Button></DialogActions></Dialog>
   </>
 }
 
