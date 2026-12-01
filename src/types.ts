@@ -139,6 +139,11 @@ export interface DecisionOutput {
   hazard_decisions: HazardDecisionTrace[]
 }
 
+export interface StandardOutputObject extends DecisionOutput {
+  generated_at: string
+  output_version: 'v1'
+}
+
 export interface RoleProfile {
   id: string
   name: string
@@ -157,4 +162,5 @@ export interface RoleProfile {
   clinicalNotes?: string
   inputModel?: InputLayerContract
   decisionOutput?: DecisionOutput
+  finalOutput?: StandardOutputObject
 }

@@ -78,6 +78,7 @@ import {
   isRefinementComplete,
 } from './utils/refinement'
 import { buildDecisionOutput } from './utils/decision'
+import { buildStandardOutputObject } from './utils/output'
 
 const theme = createTheme({
   palette: {
@@ -324,6 +325,8 @@ function ProfileWizard() {
   const functionalLevel = getFunctionalAssessmentLevel(modifiers)
   const recommendations = generateRecommendations(hazards, modifiers, riskScore)
   const refinementStats = getRefinementSummaryStats(hazards)
+  const previewDecisionOutput = buildDecisionOutput(hazards, functionalLevel)
+  const previewFinalOutput = buildStandardOutputObject(previewDecisionOutput)
   const advance = () => {
     if (step === 0 && !name.trim()) return setError('Add a profile name to continue.')
     if (step === 1 && roles.length === 0) return setError('Select at least one role category.')
@@ -332,7 +335,8 @@ function ProfileWizard() {
     setStep((current) => Math.min(current + 1, steps.length - 1))
   }
   const save = (submit: boolean) => {
-    const decisionOutput = buildDecisionOutput(hazards, functionalLevel)
+    const decisionOutput = previewDecisionOutput
+    const finalOutput = buildStandardOutputObject(decisionOutput)
     const profile: RoleProfile = {
       id: existing?.id ?? createProfileId(),
       name: name.trim(),
@@ -347,6 +351,7 @@ function ProfileWizard() {
       recommendation: recommendations,
       specialistReviewRequired: decisionOutput.specialist_review_required,
       decisionOutput,
+      finalOutput,
       owner: existing?.owner ?? 'Jordan Lee',
       submittedAt: submit ? currentTimestamp() : existing?.submittedAt,
     }
@@ -466,7 +471,8 @@ function ProfileWizard() {
               <div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div>
               <div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{modifiers.length ? modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : <span>None selected</span>}</div></div>
               <div><span className="summary-label">ASSESSMENT</span><div className="assessment-metrics"><span><small>Hazards</small><strong>{hazards.length}</strong></span><span><small>Risk score</small><strong>{riskScore}</strong></span><span><small>Functional level</small><strong>{functionalLevel}</strong></span></div></div>
-              <div><span className="summary-label">DETERMINISTIC OUTCOME</span><strong>{buildDecisionOutput(hazards, functionalLevel).outcome_type}</strong></div>
+              <div><span className="summary-label">DETERMINISTIC OUTCOME</span><strong>{previewDecisionOutput.outcome_type}</strong></div>
+              <div><span className="summary-label">OUTPUT OBJECT VERSION</span><strong>{previewFinalOutput.output_version}</strong></div>
               <div className="recommendation-preview"><span className="summary-label">MOCK CLINICAL RECOMMENDATIONS</span>{recommendations.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}</div>
             </div>
             <Typography color="text.secondary" sx={{ mt: 2 }}>
@@ -493,7 +499,7 @@ function ProfileDetails() {
   return <>
     <div className="wizard-back"><Button component={Link} to="/profiles" startIcon={<ChevronLeft />} color="inherit">Back to profiles</Button></div>
     <PageHeading eyebrow="ROLE PROFILE" title={profile.name} description={profile.description} action={<Stack direction="row" spacing={1}><StatusChip status={profile.status} /><Button variant="outlined" onClick={() => navigate(`/profiles/${profile.id}/edit`)}>Edit profile</Button></Stack>} />
-  <div className="details-grid"><Card><CardContent><Typography variant="h6">Role & modifiers</Typography><div className="detail-block"><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{profile.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div className="detail-block"><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{profile.modifiers.length ? profile.modifiers.map((item) => <Chip key={item} label={item} size="small" variant="outlined" />) : 'None selected'}</div></div><div className="assessment-metrics"><span><small>Risk score</small><strong>{profile.riskScore}</strong></span><span><small>Functional level</small><strong>{profile.functionalAssessmentLevel}</strong></span><span><small>Specialist review</small><strong>{profile.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{profile.decisionOutput && <div className="detail-block"><span className="summary-label">OUTCOME TYPE</span><strong>{profile.decisionOutput.outcome_type}</strong></div>}</CardContent></Card><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Clinical recommendations</Typography>{profile.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}{profile.decisionOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Decision rationale</Typography>{profile.decisionOutput.rationale.slice(0, 5).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}</CardContent></Card></div>
+  <div className="details-grid"><Card><CardContent><Typography variant="h6">Role & modifiers</Typography><div className="detail-block"><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{profile.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div className="detail-block"><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{profile.modifiers.length ? profile.modifiers.map((item) => <Chip key={item} label={item} size="small" variant="outlined" />) : 'None selected'}</div></div><div className="assessment-metrics"><span><small>Risk score</small><strong>{profile.riskScore}</strong></span><span><small>Functional level</small><strong>{profile.functionalAssessmentLevel}</strong></span><span><small>Specialist review</small><strong>{profile.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{profile.decisionOutput && <div className="detail-block"><span className="summary-label">OUTCOME TYPE</span><strong>{profile.decisionOutput.outcome_type}</strong></div>}{profile.finalOutput && <div className="detail-block"><span className="summary-label">OUTPUT OBJECT</span><strong>{profile.finalOutput.output_version}</strong><p>Generated: {new Date(profile.finalOutput.generated_at).toLocaleString('en-GB')}</p></div>}</CardContent></Card><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Clinical recommendations</Typography>{profile.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}{profile.decisionOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Decision rationale</Typography>{profile.decisionOutput.rationale.slice(0, 5).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}{profile.finalOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Triggered actions</Typography>{profile.finalOutput.triggered_actions.slice(0, 6).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}</CardContent></Card></div>
     <Card sx={{ mt: 2 }}><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Hazard assessment</Typography><HazardTable hazards={profile.hazards} /></CardContent></Card>
   </>
 }
