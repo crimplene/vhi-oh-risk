@@ -2,23 +2,66 @@ import type {
   ControlType,
   ExposureFrequency,
   HazardAssessment,
+  HazardCategory,
+  HazardRefinement,
   RoleProfile,
 } from '../types'
-import { scoreHazard } from '../utils/assessment'
+import { inferHazardCategory, scoreHazard } from '../utils/assessment'
+
+function demoRefinementFor(name: string, category: HazardCategory): HazardRefinement {
+  const refinement: HazardRefinement = {
+    exposure_credibility: 'medium',
+    early_detection: 'available',
+    non_routine_peak_exposure: 'no',
+  }
+
+  const key = name.toLowerCase()
+
+  if (key.includes('noise')) {
+    refinement.exposure_credibility = 'high'
+    refinement.noise_threshold_band = 'above'
+  }
+
+  if (key.includes('hand arm vibration') || key.includes('hav')) {
+    refinement.exposure_credibility = 'high'
+    refinement.hav_threshold_band = 'above'
+  }
+
+  if (key.includes('cmr') || key.includes('cytotoxic')) {
+    refinement.early_detection = 'none'
+    refinement.non_routine_peak_exposure = 'yes'
+  }
+
+  if (key.includes('heat') || key.includes('cold') || key.includes('uv') || key.includes('weather')) {
+    refinement.early_detection = 'limited'
+  }
+
+  if (category === 'Chemical') refinement.dust_type = 'mixed'
+  if (category === 'Biological') refinement.bio_containment_level = 'bsl2'
+
+  return refinement
+}
 
 function hazardsFor(
   names: string[],
   control: ControlType,
   frequency: ExposureFrequency,
 ): HazardAssessment[] {
-  return names.map((name, index) => ({
-    id: `${name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}-${index}`,
-    name,
-    controlType: control,
-    exposureFrequency: frequency,
-    score: scoreHazard(control, frequency),
-    generatedAutomatically: true,
-  }))
+  return names.map((name, index) => {
+    const category = inferHazardCategory(name)
+    const refinement = demoRefinementFor(name, category)
+    return {
+      id: `${name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}-${index}`,
+      name,
+      controlType: control,
+      exposureFrequency: frequency,
+      score: scoreHazard(control, frequency),
+      generatedAutomatically: true,
+      category,
+      refinement,
+      refinementComplete: true,
+    }
+  })
 }
 
 export const demoProfiles: RoleProfile[] = [

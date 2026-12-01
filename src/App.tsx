@@ -13,15 +13,18 @@ import {
   DialogTitle,
   Divider,
   FormControl,
+  FormControlLabel,
   InputAdornment,
   IconButton,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Select,
   Stack,
   Step,
   StepLabel,
   Stepper,
+  Switch,
   TextField,
   ThemeProvider,
   Typography,
@@ -44,7 +47,7 @@ import {
   WarningAmberOutlined,
   WorkOutlined,
 } from '@mui/icons-material'
-import { DataGrid, type GridColDef } from '@mui/x-data-grid'
+import { DataGrid, type GridColDef, type GridRenderCellParams } from '@mui/x-data-grid'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   controlOptions,
@@ -119,6 +122,13 @@ function createProfileId(): string {
 
 function currentTimestamp(): string {
   return new Date().toISOString()
+}
+
+function formatOutcomeLabel(value: string): string {
+  return value
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function App() {
@@ -239,6 +249,8 @@ function ProfileWizard() {
   const [modifiers, setModifiers] = useState<Modifier[]>(existing?.modifiers ?? [])
   const [hazards, setHazards] = useState<HazardAssessment[]>(existing?.hazards ?? [])
   const [error, setError] = useState('')
+  const [showIncompleteOnly, setShowIncompleteOnly] = useState(false)
+  const [expandedHazardId, setExpandedHazardId] = useState<string | null>(null)
   const steps = ['Profile details', 'Role selection', 'Modifiers', 'Hazard assessment', 'Review & submit']
   const exposureCredibilityOptions: HazardRefinement['exposure_credibility'][] = ['high', 'medium', 'low', 'unknown']
   const earlyDetectionOptions: HazardRefinement['early_detection'][] = ['available', 'limited', 'none', 'unknown']
@@ -246,9 +258,64 @@ function ProfileWizard() {
   const dustTypeOptions: NonNullable<HazardRefinement['dust_type']>[] = ['respirable', 'inhalable', 'mixed', 'unknown']
   const bioContainmentOptions: NonNullable<HazardRefinement['bio_containment_level']>[] = ['bsl1', 'bsl2', 'bsl3', 'unknown']
   const thresholdBandOptions: NonNullable<HazardRefinement['noise_threshold_band']>[] = ['below', 'near', 'above', 'unknown']
+  const controlTypeChipColor = (value: ControlType): 'success' | 'info' | 'warning' | 'error' | 'default' => {
+    if (['Fully Enclosed', 'Engineering Controls'].includes(value)) return 'success'
+    if (['Partially Enclosed', 'Extraction'].includes(value)) return 'info'
+    if (value === 'PPE Primary') return 'warning'
+    if (['Open', 'None'].includes(value)) return 'error'
+    return 'default'
+  }
+  const exposureFrequencyChipColor = (value: ExposureFrequency): 'success' | 'info' | 'warning' | 'error' | 'default' => {
+    if (value === 'Rare') return 'success'
+    if (value === 'Occasional') return 'info'
+    if (value === 'Regular') return 'warning'
+    if (['Routine', 'Most Shifts'].includes(value)) return 'error'
+    return 'default'
+  }
 
   const toggle = <T extends string>(value: T, values: T[], setValues: (items: T[]) => void) => setValues(values.includes(value) ? values.filter((item) => item !== value) : [...values, value])
   const optionalHazards = getConditionalHazards(roles).filter((name) => !hazards.some((hazard) => hazard.name === name))
+  const visibleHazards = showIncompleteOnly ? hazards.filter((hazard) => !hazard.refinementComplete) : hazards
+
+  const getMissingRefinementFields = (hazard: HazardAssessment): string[] => {
+    const r = hazard.refinement
+    if (!r) return ['exposure credibility', 'early detection', 'non-routine peak exposure']
+
+    const missing: string[] = []
+    if (r.exposure_credibility === 'unknown') missing.push('exposure credibility')
+    if (r.early_detection === 'unknown') missing.push('early detection')
+    if (r.non_routine_peak_exposure === 'unknown') missing.push('non-routine peak exposure')
+
+    if (hazard.category === 'Chemical' && (r.dust_type ?? 'unknown') === 'unknown') {
+      missing.push('dust type')
+    }
+
+    if (hazard.category === 'Biological' && (r.bio_containment_level ?? 'unknown') === 'unknown') {
+      missing.push('bio containment level')
+    }
+
+    if (hazard.category === 'Physical' && isNoiseHazardName(hazard.name) && (r.noise_threshold_band ?? 'unknown') === 'unknown') {
+      missing.push('noise threshold band')
+    }
+
+    if (hazard.category === 'Physical' && isHavHazardName(hazard.name) && (r.hav_threshold_band ?? 'unknown') === 'unknown') {
+      missing.push('HAV threshold band')
+    }
+
+    return missing
+  }
+
+  const toggleHazardExpanded = (hazardId: string) => {
+    setExpandedHazardId((current) => current === hazardId ? null : hazardId)
+  }
+
+  const openFirstVisibleHazard = () => {
+    setExpandedHazardId(visibleHazards[0]?.id ?? null)
+  }
+
+  const collapseHazards = () => {
+    setExpandedHazardId(null)
+  }
 
   const createHazardFromName = (hazardName: string): HazardAssessment => {
     const category = inferHazardCategory(hazardName)
@@ -375,6 +442,30 @@ function ProfileWizard() {
             <Typography color="text.secondary" sx={{ mb: 2 }}>
               Set control/frequency first, then complete conditional refinement fields for each hazard.
             </Typography>
+            <div className="hazard-toolbar">
+              <div className="hazard-progress-block">
+                <div className="hazard-progress-head">
+                  <strong>Refinement progress</strong>
+                  <span>{refinementStats.complete}/{refinementStats.total} complete</span>
+                </div>
+                <LinearProgress variant="determinate" value={refinementStats.percent} sx={{ height: 8, borderRadius: 999 }} />
+              </div>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <FormControlLabel
+                  control={<Switch size="small" checked={showIncompleteOnly} onChange={(event) => setShowIncompleteOnly(event.target.checked)} />}
+                  label="Show incomplete only"
+                />
+                <Button size="small" variant="outlined" onClick={openFirstVisibleHazard}>Open first visible</Button>
+                <Button size="small" variant="outlined" onClick={collapseHazards}>Collapse</Button>
+              </Stack>
+            </div>
+            <Stack direction="row" spacing={1} sx={{ mb: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Typography variant="caption" color="text.secondary">Legend:</Typography>
+              <Chip size="small" variant="outlined" color="success" label="Lower / favourable" />
+              <Chip size="small" variant="outlined" color="warning" label="Caution" />
+              <Chip size="small" variant="outlined" color="error" label="Higher / adverse" />
+              <Chip size="small" variant="outlined" color="default" label="Unknown / neutral" />
+            </Stack>
             {optionalHazards.length > 0 && (
               <Alert severity="info" sx={{ mb: 2 }}>
                 Optional hazards to consider for selected roles:
@@ -388,75 +479,105 @@ function ProfileWizard() {
               </Alert>
             )}
             <div className="hazard-editor">
-              {hazards.map((hazard) => (
-                <div className="hazard-refinement-card" key={hazard.id}>
-                  <div className="hazard-row">
-                    <div className="hazard-title"><span className="hazard-bullet" /><strong>{hazard.name}</strong><small>{hazard.category ?? 'General'} · Auto-generated</small></div>
-                    <FormControl size="small"><InputLabel>Control type</InputLabel><Select label="Control type" value={hazard.controlType} onChange={(event) => updateHazard(hazard.id, 'controlType', event.target.value as ControlType)}>{controlOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
-                    <FormControl size="small"><InputLabel>Frequency</InputLabel><Select label="Frequency" value={hazard.exposureFrequency} onChange={(event) => updateHazard(hazard.id, 'exposureFrequency', event.target.value as ExposureFrequency)}>{frequencyOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
-                    <div className={`hazard-score ${hazard.score > 0 ? 'positive' : hazard.score < 0 ? 'negative' : ''}`}>{hazard.score > 0 ? '+' : ''}{hazard.score}</div>
+              {visibleHazards.map((hazard) => {
+                const isExpanded = expandedHazardId === hazard.id
+                const missingFields = getMissingRefinementFields(hazard)
+                return (
+                  <div className={`hazard-refinement-card ${isExpanded ? 'expanded' : ''}`} key={hazard.id}>
+                    <button type="button" className="hazard-card-header" onClick={() => toggleHazardExpanded(hazard.id)}>
+                      <div className="hazard-title"><span className="hazard-bullet" /><strong>{hazard.name}</strong><small>{hazard.category ?? 'General'} · Auto-generated</small></div>
+                      <div className="hazard-card-header-right">
+                        <Stack className="hazard-core-chip-row" direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <Chip size="small" variant="outlined" color={controlTypeChipColor(hazard.controlType)} label={hazard.controlType} />
+                          <Chip size="small" variant="outlined" color={exposureFrequencyChipColor(hazard.exposureFrequency)} label={hazard.exposureFrequency} />
+                        </Stack>
+                        <div className={`hazard-score ${hazard.score > 0 ? 'positive' : hazard.score < 0 ? 'negative' : ''}`}>{hazard.score > 0 ? '+' : ''}{hazard.score}</div>
+                        <Chip
+                          size="small"
+                          variant="filled"
+                          color={hazard.refinementComplete ? 'success' : 'warning'}
+                          label={hazard.refinementComplete ? 'Complete' : 'Incomplete'}
+                        />
+                        <span className="hazard-expand-label">{isExpanded ? 'Hide' : 'Edit'}</span>
+                      </div>
+                    </button>
+
+                    {!hazard.refinementComplete && (
+                      <div className="hazard-missing-fields">Missing: {missingFields.join(', ')}</div>
+                    )}
+
+                    {isExpanded && (
+                      <>
+                        <div className="hazard-edit-controls">
+                          <FormControl size="small"><InputLabel>Control type</InputLabel><Select label="Control type" value={hazard.controlType} onChange={(event) => updateHazard(hazard.id, 'controlType', event.target.value as ControlType)}>{controlOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
+                          <FormControl size="small"><InputLabel>Frequency</InputLabel><Select label="Frequency" value={hazard.exposureFrequency} onChange={(event) => updateHazard(hazard.id, 'exposureFrequency', event.target.value as ExposureFrequency)}>{frequencyOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
+                        </div>
+                        <div className="hazard-refinement-grid">
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>Exposure credibility</InputLabel>
+                            <Select label="Exposure credibility" value={hazard.refinement?.exposure_credibility ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'exposure_credibility', event.target.value as HazardRefinement['exposure_credibility'])}>
+                              {exposureCredibilityOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                            </Select>
+                          </FormControl>
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>Early detection</InputLabel>
+                            <Select label="Early detection" value={hazard.refinement?.early_detection ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'early_detection', event.target.value as HazardRefinement['early_detection'])}>
+                              {earlyDetectionOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                            </Select>
+                          </FormControl>
+                          <FormControl size="small" fullWidth>
+                            <InputLabel>Non-routine peak exposure</InputLabel>
+                            <Select label="Non-routine peak exposure" value={hazard.refinement?.non_routine_peak_exposure ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'non_routine_peak_exposure', event.target.value as HazardRefinement['non_routine_peak_exposure'])}>
+                              {peakExposureOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                            </Select>
+                          </FormControl>
+
+                          {hazard.category === 'Chemical' && (
+                            <FormControl size="small" fullWidth>
+                              <InputLabel>Dust type</InputLabel>
+                              <Select label="Dust type" value={hazard.refinement?.dust_type ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'dust_type', event.target.value as NonNullable<HazardRefinement['dust_type']>)}>
+                                {dustTypeOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                              </Select>
+                            </FormControl>
+                          )}
+
+                          {hazard.category === 'Biological' && (
+                            <FormControl size="small" fullWidth>
+                              <InputLabel>Bio containment level</InputLabel>
+                              <Select label="Bio containment level" value={hazard.refinement?.bio_containment_level ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'bio_containment_level', event.target.value as NonNullable<HazardRefinement['bio_containment_level']>)}>
+                                {bioContainmentOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                              </Select>
+                            </FormControl>
+                          )}
+
+                          {hazard.category === 'Physical' && isNoiseHazardName(hazard.name) && (
+                              <FormControl size="small" fullWidth>
+                                <InputLabel>Noise threshold band</InputLabel>
+                                <Select label="Noise threshold band" value={hazard.refinement?.noise_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'noise_threshold_band', event.target.value as NonNullable<HazardRefinement['noise_threshold_band']>)}>
+                                  {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                                </Select>
+                              </FormControl>
+                          )}
+
+                          {hazard.category === 'Physical' && isHavHazardName(hazard.name) && (
+                              <FormControl size="small" fullWidth>
+                                <InputLabel>HAV threshold band</InputLabel>
+                                <Select label="HAV threshold band" value={hazard.refinement?.hav_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'hav_threshold_band', event.target.value as NonNullable<HazardRefinement['hav_threshold_band']>)}>
+                                  {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                                </Select>
+                              </FormControl>
+                          )}
+                        </div>
+                        <div className={`hazard-refinement-status ${hazard.refinementComplete ? 'complete' : 'incomplete'}`}>
+                          {hazard.refinementComplete ? <VerifiedOutlined fontSize="small" /> : <WarningAmberOutlined fontSize="small" />}
+                          <span>{hazard.refinementComplete ? 'Refinement complete' : 'Refinement incomplete — complete all required fields before continuing'}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
-                  <div className="hazard-refinement-grid">
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Exposure credibility</InputLabel>
-                      <Select label="Exposure credibility" value={hazard.refinement?.exposure_credibility ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'exposure_credibility', event.target.value as HazardRefinement['exposure_credibility'])}>
-                        {exposureCredibilityOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Early detection</InputLabel>
-                      <Select label="Early detection" value={hazard.refinement?.early_detection ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'early_detection', event.target.value as HazardRefinement['early_detection'])}>
-                        {earlyDetectionOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-                    <FormControl size="small" fullWidth>
-                      <InputLabel>Non-routine peak exposure</InputLabel>
-                      <Select label="Non-routine peak exposure" value={hazard.refinement?.non_routine_peak_exposure ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'non_routine_peak_exposure', event.target.value as HazardRefinement['non_routine_peak_exposure'])}>
-                        {peakExposureOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                      </Select>
-                    </FormControl>
-
-                    {hazard.category === 'Chemical' && (
-                      <FormControl size="small" fullWidth>
-                        <InputLabel>Dust type</InputLabel>
-                        <Select label="Dust type" value={hazard.refinement?.dust_type ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'dust_type', event.target.value as NonNullable<HazardRefinement['dust_type']>)}>
-                          {dustTypeOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                        </Select>
-                      </FormControl>
-                    )}
-
-                    {hazard.category === 'Biological' && (
-                      <FormControl size="small" fullWidth>
-                        <InputLabel>Bio containment level</InputLabel>
-                        <Select label="Bio containment level" value={hazard.refinement?.bio_containment_level ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'bio_containment_level', event.target.value as NonNullable<HazardRefinement['bio_containment_level']>)}>
-                          {bioContainmentOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                        </Select>
-                      </FormControl>
-                    )}
-
-                    {hazard.category === 'Physical' && isNoiseHazardName(hazard.name) && (
-                        <FormControl size="small" fullWidth>
-                          <InputLabel>Noise threshold band</InputLabel>
-                          <Select label="Noise threshold band" value={hazard.refinement?.noise_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'noise_threshold_band', event.target.value as NonNullable<HazardRefinement['noise_threshold_band']>)}>
-                            {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                          </Select>
-                        </FormControl>
-                    )}
-
-                    {hazard.category === 'Physical' && isHavHazardName(hazard.name) && (
-                        <FormControl size="small" fullWidth>
-                          <InputLabel>HAV threshold band</InputLabel>
-                          <Select label="HAV threshold band" value={hazard.refinement?.hav_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'hav_threshold_band', event.target.value as NonNullable<HazardRefinement['hav_threshold_band']>)}>
-                            {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
-                          </Select>
-                        </FormControl>
-                    )}
-                  </div>
-                  <div className={`hazard-refinement-status ${hazard.refinementComplete ? 'complete' : 'incomplete'}`}>
-                    {hazard.refinementComplete ? 'Refinement complete' : 'Refinement incomplete'}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
+              {visibleHazards.length === 0 && <Alert severity="success" sx={{ m: 2 }}>All hazards are complete. Disable “Show incomplete only” to review everything.</Alert>}
             </div>
             <div className="risk-total"><span>Total risk score</span><strong>{riskScore}</strong></div>
           </div>
@@ -471,7 +592,7 @@ function ProfileWizard() {
               <div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div>
               <div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{modifiers.length ? modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : <span>None selected</span>}</div></div>
               <div><span className="summary-label">ASSESSMENT</span><div className="assessment-metrics"><span><small>Hazards</small><strong>{hazards.length}</strong></span><span><small>Risk score</small><strong>{riskScore}</strong></span><span><small>Functional level</small><strong>{functionalLevel}</strong></span></div></div>
-              <div><span className="summary-label">DETERMINISTIC OUTCOME</span><strong>{previewDecisionOutput.outcome_type}</strong></div>
+              <div><span className="summary-label">DETERMINISTIC OUTCOME</span><strong>{formatOutcomeLabel(previewDecisionOutput.outcome_type)}</strong></div>
               <div><span className="summary-label">OUTPUT OBJECT VERSION</span><strong>{previewFinalOutput.output_version}</strong></div>
               <div className="recommendation-preview"><span className="summary-label">MOCK CLINICAL RECOMMENDATIONS</span>{recommendations.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}</div>
             </div>
@@ -499,7 +620,7 @@ function ProfileDetails() {
   return <>
     <div className="wizard-back"><Button component={Link} to="/profiles" startIcon={<ChevronLeft />} color="inherit">Back to profiles</Button></div>
     <PageHeading eyebrow="ROLE PROFILE" title={profile.name} description={profile.description} action={<Stack direction="row" spacing={1}><StatusChip status={profile.status} /><Button variant="outlined" onClick={() => navigate(`/profiles/${profile.id}/edit`)}>Edit profile</Button></Stack>} />
-  <div className="details-grid"><Card><CardContent><Typography variant="h6">Role & modifiers</Typography><div className="detail-block"><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{profile.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div className="detail-block"><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{profile.modifiers.length ? profile.modifiers.map((item) => <Chip key={item} label={item} size="small" variant="outlined" />) : 'None selected'}</div></div><div className="assessment-metrics"><span><small>Risk score</small><strong>{profile.riskScore}</strong></span><span><small>Functional level</small><strong>{profile.functionalAssessmentLevel}</strong></span><span><small>Specialist review</small><strong>{profile.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{profile.decisionOutput && <div className="detail-block"><span className="summary-label">OUTCOME TYPE</span><strong>{profile.decisionOutput.outcome_type}</strong></div>}{profile.finalOutput && <div className="detail-block"><span className="summary-label">OUTPUT OBJECT</span><strong>{profile.finalOutput.output_version}</strong><p>Generated: {new Date(profile.finalOutput.generated_at).toLocaleString('en-GB')}</p></div>}</CardContent></Card><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Clinical recommendations</Typography>{profile.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}{profile.decisionOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Decision rationale</Typography>{profile.decisionOutput.rationale.slice(0, 5).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}{profile.finalOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Triggered actions</Typography>{profile.finalOutput.triggered_actions.slice(0, 6).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}</CardContent></Card></div>
+  <div className="details-grid"><Card><CardContent><Typography variant="h6">Role & modifiers</Typography><div className="detail-block"><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{profile.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div className="detail-block"><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{profile.modifiers.length ? profile.modifiers.map((item) => <Chip key={item} label={item} size="small" variant="outlined" />) : 'None selected'}</div></div><div className="assessment-metrics"><span><small>Risk score</small><strong>{profile.riskScore}</strong></span><span><small>Functional level</small><strong>{profile.functionalAssessmentLevel}</strong></span><span><small>Specialist review</small><strong>{profile.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{profile.decisionOutput && <div className="detail-block"><span className="summary-label">OUTCOME TYPE</span><strong>{formatOutcomeLabel(profile.decisionOutput.outcome_type)}</strong></div>}{profile.finalOutput && <div className="detail-block"><span className="summary-label">OUTPUT OBJECT</span><strong>{profile.finalOutput.output_version}</strong><p>Generated: {new Date(profile.finalOutput.generated_at).toLocaleString('en-GB')}</p></div>}</CardContent></Card><Card><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Clinical recommendations</Typography>{profile.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}{profile.decisionOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Decision rationale</Typography>{profile.decisionOutput.rationale.slice(0, 5).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}{profile.finalOutput && <><Typography variant="subtitle2" sx={{ mt: 2 }}>Triggered actions</Typography>{profile.finalOutput.triggered_actions.slice(0, 6).map((line) => <div className="recommendation-line" key={line}><VerifiedOutlined />{line}</div>)}</>}</CardContent></Card></div>
     <Card sx={{ mt: 2 }}>
       <CardContent>
         <Typography variant="h6" sx={{ mb: 1.5 }}>Audit trail</Typography>
@@ -513,18 +634,116 @@ function ProfileDetails() {
         )) : <Typography color="text.secondary">No audit events recorded yet.</Typography>}
       </CardContent>
     </Card>
-    <Card sx={{ mt: 2 }}><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Hazard assessment</Typography><HazardTable hazards={profile.hazards} /></CardContent></Card>
+    <Card sx={{ mt: 2 }}><CardContent><Typography variant="h6" sx={{ mb: 2 }}>Hazard assessment</Typography><HazardTable hazards={profile.hazards} includeRefinement /></CardContent></Card>
   </>
 }
 
-function HazardTable({ hazards }: { hazards: HazardAssessment[] }) {
+function HazardTable({ hazards, includeRefinement = false, chipifyCoreFields = false }: { hazards: HazardAssessment[]; includeRefinement?: boolean; chipifyCoreFields?: boolean }) {
+  const normalizeRefinementLabel = (value: string): string => value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+  const controlTypeColor = (value: HazardAssessment['controlType']): 'success' | 'info' | 'warning' | 'error' | 'default' => {
+    if (['Fully Enclosed', 'Engineering Controls'].includes(value)) return 'success'
+    if (['Partially Enclosed', 'Extraction'].includes(value)) return 'info'
+    if (value === 'PPE Primary') return 'warning'
+    if (['Open', 'None'].includes(value)) return 'error'
+    return 'default'
+  }
+  const exposureFrequencyColor = (value: HazardAssessment['exposureFrequency']): 'success' | 'info' | 'warning' | 'error' | 'default' => {
+    if (value === 'Rare') return 'success'
+    if (value === 'Occasional') return 'info'
+    if (value === 'Regular') return 'warning'
+    if (['Routine', 'Most Shifts'].includes(value)) return 'error'
+    return 'default'
+  }
+  type RefinementField = 'credibility' | 'earlyDetection' | 'nonRoutinePeak'
+  const refinementChipColor = (field: RefinementField, value: string): 'success' | 'warning' | 'error' | 'default' => {
+    if (field === 'credibility') {
+      if (value === 'high') return 'success'
+      if (value === 'medium') return 'warning'
+      if (value === 'low') return 'error'
+      return 'default'
+    }
+
+    if (field === 'earlyDetection') {
+      if (value === 'available') return 'success'
+      if (value === 'limited') return 'warning'
+      if (value === 'none') return 'error'
+      return 'default'
+    }
+
+    if (value === 'yes') return 'warning'
+    if (value === 'no') return 'default'
+    return 'default'
+  }
+  const renderRefinementChip = (field: RefinementField, raw: string) => {
+    const value = raw || 'unknown'
+    return <Chip size="small" variant="outlined" color={refinementChipColor(field, value)} label={normalizeRefinementLabel(value)} />
+  }
+
   const columns: GridColDef<HazardAssessment>[] = [
     { field: 'name', headerName: 'HAZARD', flex: 1, minWidth: 160 },
-    { field: 'controlType', headerName: 'CONTROL TYPE', flex: 1, minWidth: 150 },
-    { field: 'exposureFrequency', headerName: 'EXPOSURE FREQUENCY', flex: 1, minWidth: 170 },
+    {
+      field: 'controlType',
+      headerName: 'CONTROL TYPE',
+      flex: 1,
+      minWidth: 150,
+      renderCell: (params: GridRenderCellParams<HazardAssessment>) => chipifyCoreFields
+        ? <Chip size="small" variant="outlined" color={controlTypeColor(params.row.controlType)} label={params.row.controlType} />
+        : <>{params.row.controlType}</>,
+    },
+    {
+      field: 'exposureFrequency',
+      headerName: 'EXPOSURE FREQUENCY',
+      flex: 1,
+      minWidth: 170,
+      renderCell: (params: GridRenderCellParams<HazardAssessment>) => chipifyCoreFields
+        ? <Chip size="small" variant="outlined" color={exposureFrequencyColor(params.row.exposureFrequency)} label={params.row.exposureFrequency} />
+        : <>{params.row.exposureFrequency}</>,
+    },
     { field: 'score', headerName: 'SCORE', width: 100, renderCell: (params) => <span className="risk-value">{params.value > 0 ? '+' : ''}{params.value}</span> },
+    ...(includeRefinement
+      ? [
+        {
+          field: 'exposureCredibility',
+          headerName: 'CREDIBILITY',
+          minWidth: 140,
+          flex: 0.8,
+          sortable: false,
+          renderCell: (params: GridRenderCellParams<HazardAssessment>) => renderRefinementChip('credibility', params.row.refinement?.exposure_credibility ?? 'unknown'),
+        },
+        {
+          field: 'earlyDetection',
+          headerName: 'EARLY DETECTION',
+          minWidth: 150,
+          flex: 0.9,
+          sortable: false,
+          renderCell: (params: GridRenderCellParams<HazardAssessment>) => renderRefinementChip('earlyDetection', params.row.refinement?.early_detection ?? 'unknown'),
+        },
+        {
+          field: 'nonRoutinePeakExposure',
+          headerName: 'NON-ROUTINE PEAK',
+          minWidth: 170,
+          flex: 1,
+          sortable: false,
+          renderCell: (params: GridRenderCellParams<HazardAssessment>) => renderRefinementChip('nonRoutinePeak', params.row.refinement?.non_routine_peak_exposure ?? 'unknown'),
+        },
+      ]
+      : []),
   ]
-  return <DataGrid rows={hazards} columns={columns} getRowId={(row) => row.id} autoHeight hideFooter disableRowSelectionOnClick sx={{ border: 0, '& .MuiDataGrid-columnHeaders': { background: '#f8faf9' }, '& .MuiDataGrid-columnHeaderTitle': { fontSize: 10, fontWeight: 750, color: '#81908d', letterSpacing: '.08em' }, '& .MuiDataGrid-columnSeparator': { display: 'none' } }} />
+  return <>
+    <DataGrid rows={hazards} columns={columns} getRowId={(row) => row.id} autoHeight hideFooter disableRowSelectionOnClick sx={{ border: 0, '& .MuiDataGrid-columnHeaders': { background: '#f8faf9' }, '& .MuiDataGrid-columnHeaderTitle': { fontSize: 10, fontWeight: 750, color: '#81908d', letterSpacing: '.08em' }, '& .MuiDataGrid-columnSeparator': { display: 'none' } }} />
+    {(includeRefinement || chipifyCoreFields) && <Stack direction="row" spacing={1} sx={{ mt: 1.25, alignItems: 'center', flexWrap: 'wrap' }}>
+      <Typography variant="caption" color="text.secondary">Legend:</Typography>
+      {chipifyCoreFields && <>
+        <Chip size="small" variant="outlined" color="success" label="Lower exposure" />
+        <Chip size="small" variant="outlined" color="warning" label="Moderate exposure" />
+        <Chip size="small" variant="outlined" color="error" label="Higher exposure" />
+      </>}
+      <Chip size="small" variant="outlined" color="success" label="Favourable" />
+      <Chip size="small" variant="outlined" color="warning" label="Caution" />
+      <Chip size="small" variant="outlined" color="error" label="Adverse" />
+      <Chip size="small" variant="outlined" color="default" label="Unknown / Neutral" />
+    </Stack>}
+  </>
 }
 
 function ReviewsPage() {
@@ -570,7 +789,7 @@ function ReviewsPage() {
     <Dialog open={Boolean(selected)} onClose={() => {
       setSelected(null)
       clearReviewError()
-    }} maxWidth="md" fullWidth><DialogTitle>Clinical review · {selected?.name}</DialogTitle><DialogContent dividers>{selected && <><div className="dialog-profile-summary"><div><span className="summary-label">ROLE DESCRIPTION</span><p>{selected.description || 'No role description provided.'}</p></div><div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{selected.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{selected.modifiers.length ? selected.modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : 'None selected'}</div></div></div><div className="dialog-profile-meta"><StatusChip status={selected.reviewStatus} /><span>Risk score <strong>{selected.riskScore}</strong></span><span>Functional assessment <strong>Level {selected.functionalAssessmentLevel}</strong></span><span>Specialist review <strong>{selected.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{lastReviewError && <Alert severity="error" sx={{ mt: 2 }}>{lastReviewError}</Alert>}<Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Hazards and controls</Typography><HazardTable hazards={selected.hazards} /><Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Mock recommendations</Typography>{selected.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}<TextField label="Clinical notes" multiline minRows={3} fullWidth sx={{ mt: 2 }} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add context for the decision (optional)" /></>}</DialogContent><DialogActions className="dialog-actions"><Button onClick={() => handleAction('Clarification requested')} color="warning">Request clarification</Button><Button onClick={() => handleAction('Specialist review')} color="secondary" disabled={selected?.reviewStatus === 'Specialist review'}>Specialist review</Button><Button variant="contained" onClick={() => handleAction('Approved')}>Approve</Button></DialogActions></Dialog>
+    }} maxWidth="lg" fullWidth><DialogTitle>Clinical review · {selected?.name}</DialogTitle><DialogContent dividers>{selected && <><div className="dialog-profile-summary"><div><span className="summary-label">ROLE DESCRIPTION</span><p>{selected.description || 'No role description provided.'}</p></div><div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{selected.roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{selected.modifiers.length ? selected.modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : 'None selected'}</div></div></div><div className="dialog-profile-meta"><StatusChip status={selected.reviewStatus} /><span>Risk score <strong>{selected.riskScore}</strong></span><span>Functional assessment <strong>Level {selected.functionalAssessmentLevel}</strong></span><span>Specialist review <strong>{selected.specialistReviewRequired ? 'Required' : 'Not indicated'}</strong></span></div>{lastReviewError && <Alert severity="error" sx={{ mt: 2 }}>{lastReviewError}</Alert>}<Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Hazards and controls</Typography><HazardTable hazards={selected.hazards} includeRefinement chipifyCoreFields /><Typography variant="subtitle2" sx={{ mt: 2, mb: 1 }}>Mock recommendations</Typography>{selected.recommendation.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}<TextField label="Clinical notes" multiline minRows={3} fullWidth sx={{ mt: 2 }} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add context for the decision (optional)" /></>}</DialogContent><DialogActions className="dialog-actions"><Button onClick={() => handleAction('Clarification requested')} color="warning">Request clarification</Button><Button onClick={() => handleAction('Specialist review')} color="secondary" disabled={selected?.reviewStatus === 'Specialist review'}>Specialist review</Button><Button variant="contained" onClick={() => handleAction('Approved')}>Approve</Button></DialogActions></Dialog>
   </>
 }
 

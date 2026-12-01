@@ -42,6 +42,46 @@ function getStorage(): Pick<Storage, 'getItem' | 'setItem'> | undefined {
   return storage as Pick<Storage, 'getItem' | 'setItem'>
 }
 
+function shouldHydrateFromSeed(profile: RoleProfile): boolean {
+  return profile.id.startsWith('demo-')
+}
+
+function mergeSeededRefinement(parsedProfiles: RoleProfile[]): RoleProfile[] {
+  const seedByProfileId = new Map(demoProfiles.map((profile) => [profile.id, profile]))
+
+  return parsedProfiles.map((profile) => {
+    if (!shouldHydrateFromSeed(profile)) return profile
+
+    const seedProfile = seedByProfileId.get(profile.id)
+    if (!seedProfile) return profile
+
+    const mergedHazards = profile.hazards.map((hazard) => {
+      const seedHazard = seedProfile.hazards.find((item) => item.name === hazard.name)
+      if (!seedHazard) return hazard
+
+      const commonUnknown =
+        !hazard.refinement ||
+        hazard.refinement.exposure_credibility === 'unknown' ||
+        hazard.refinement.early_detection === 'unknown' ||
+        hazard.refinement.non_routine_peak_exposure === 'unknown'
+
+      return {
+        ...hazard,
+        category: hazard.category ?? seedHazard.category,
+        refinement: commonUnknown ? seedHazard.refinement : hazard.refinement,
+        refinementComplete: commonUnknown
+          ? seedHazard.refinementComplete
+          : hazard.refinementComplete,
+      }
+    })
+
+    return {
+      ...profile,
+      hazards: mergedHazards,
+    }
+  })
+}
+
 function loadProfiles(): RoleProfile[] {
   const storage = getStorage()
   if (!storage) return cloneProfiles(demoProfiles)
@@ -51,7 +91,11 @@ function loadProfiles(): RoleProfile[] {
 
   try {
     const parsed = JSON.parse(raw) as RoleProfile[]
-    return Array.isArray(parsed) ? parsed : cloneProfiles(demoProfiles)
+    if (!Array.isArray(parsed)) return cloneProfiles(demoProfiles)
+
+    const migrated = mergeSeededRefinement(parsed)
+    storage.setItem(storageKey, JSON.stringify(migrated))
+    return migrated
   } catch {
     return cloneProfiles(demoProfiles)
   }
