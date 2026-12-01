@@ -29,14 +29,27 @@ export const defaultHazardRefinement: HazardRefinement = {
   non_routine_peak_exposure: 'unknown',
 }
 
-export function buildDefaultRefinementForHazard(category: HazardCategory): HazardRefinement {
+function normalizedName(name: string): string {
+  return name.trim().toLowerCase()
+}
+
+export function isNoiseHazardName(hazardName: string): boolean {
+  return normalizedName(hazardName).includes('noise')
+}
+
+export function isHavHazardName(hazardName: string): boolean {
+  const key = normalizedName(hazardName)
+  return key.includes('hand arm vibration') || key.includes('hav')
+}
+
+export function buildDefaultRefinementForHazard(category: HazardCategory, hazardName?: string): HazardRefinement {
   const base: HazardRefinement = { ...defaultHazardRefinement }
 
   if (category === 'Chemical') base.dust_type = 'unknown'
   if (category === 'Biological') base.bio_containment_level = 'unknown'
   if (category === 'Physical') {
-    base.noise_threshold_band = 'unknown'
-    base.hav_threshold_band = 'unknown'
+    if (!hazardName || isNoiseHazardName(hazardName)) base.noise_threshold_band = 'unknown'
+    if (!hazardName || isHavHazardName(hazardName)) base.hav_threshold_band = 'unknown'
   }
 
   return base
@@ -58,11 +71,14 @@ export function isRefinementComplete(hazard: HazardAssessment): boolean {
   if (!commonDone) return false
 
   const category = resolveHazardCategory(hazard)
+  const hazardName = hazard.name
 
   if (category === 'Chemical') return (r.dust_type ?? 'unknown') !== 'unknown'
   if (category === 'Biological') return (r.bio_containment_level ?? 'unknown') !== 'unknown'
   if (category === 'Physical') {
-    return (r.noise_threshold_band ?? 'unknown') !== 'unknown' || (r.hav_threshold_band ?? 'unknown') !== 'unknown'
+    if (isNoiseHazardName(hazardName) && (r.noise_threshold_band ?? 'unknown') === 'unknown') return false
+    if (isHavHazardName(hazardName) && (r.hav_threshold_band ?? 'unknown') === 'unknown') return false
+    return true
   }
 
   return true
@@ -78,7 +94,7 @@ export function normalizeHazardsForDecision(hazards: HazardAssessment[]): Hazard
         controlType: hazard.controlType,
         exposureFrequency: hazard.exposureFrequency,
       },
-      refinement: hazard.refinement ?? buildDefaultRefinementForHazard(category),
+      refinement: hazard.refinement ?? buildDefaultRefinementForHazard(category, hazard.name),
       refinement_complete: Boolean(hazard.refinementComplete),
     }
   })

@@ -2,13 +2,14 @@ import type {
   ControlType,
   ExposureFrequency,
   HazardAssessment,
+  HazardCategory,
   Modifier,
   RoleCategory,
 } from '../types'
 
 const roleHazards: Record<RoleCategory, string[]> = {
   'Office/DSE': ['DSE', 'Ergonomics', 'Visual Demands', 'Psychosocial Demands'],
-  'Manufacturing/Production': ['Noise', 'Machinery', 'Dust', 'Chemical Exposure'],
+  'Manufacturing/Production': ['Noise', 'Machinery', 'Dust', 'Chemical Exposure', 'Manual Handling', 'Skin Contact'],
   'Maintenance/Engineering': [
     'Noise',
     'Hand Arm Vibration',
@@ -16,12 +17,46 @@ const roleHazards: Record<RoleCategory, string[]> = {
     'Machinery',
     'Chemical Exposure',
     'Dust',
+    'Skin Contact',
   ],
   'Laboratory Work': ['Biological Agents', 'Sharps', 'Chemical Exposure', 'Repetitive Tasks'],
   'Chemical Handling': ['Chemical Exposure', 'Respiratory Sensitizers', 'Skin Contact'],
   'Cleaning/Wet Work': ['Wet Work', 'Skin Contact', 'Chemical Exposure', 'Manual Handling'],
   'Healthcare/Biological': ['Biological Agents', 'Sharps', 'Patient Handling', 'Wet Work'],
   'Outdoor/Environmental': ['Heat', 'Cold', 'UV', 'Weather Exposure'],
+}
+
+const conditionalRoleHazards: Partial<Record<RoleCategory, string[]>> = {
+  'Manufacturing/Production': [
+    'Hand Arm Vibration',
+    'Respiratory Sensitizers',
+    'Respiratory Irritants',
+    'Dermal Irritants/Sensitisers',
+    'Fibrogenic Dust',
+    'CMR Substances',
+    'Biological Agents',
+    'Heat',
+  ],
+  'Maintenance/Engineering': [
+    'Respiratory Sensitizers',
+    'Respiratory Irritants',
+    'Dermal Irritants/Sensitisers',
+    'Fibrogenic Dust',
+    'CMR Substances',
+    'Biological Agents',
+    'Heat',
+  ],
+  'Laboratory Work': [
+    'CMR Substances',
+    'Cytotoxic Agents',
+    'Respiratory Irritants',
+  ],
+  'Chemical Handling': [
+    'Respiratory Irritants',
+    'Dermal Irritants/Sensitisers',
+    'CMR Substances',
+    'Fibrogenic Dust',
+  ],
 }
 
 const controlScores: Record<ControlType, number> = {
@@ -51,12 +86,52 @@ export function generateHazards(roles: RoleCategory[]): string[] {
   return [...new Set(roles.flatMap((role) => roleHazards[role]))]
 }
 
+export function getConditionalHazards(roles: RoleCategory[]): string[] {
+  return [...new Set(roles.flatMap((role) => conditionalRoleHazards[role] ?? []))]
+}
+
 export function scoreHazard(control: ControlType, frequency: ExposureFrequency): number {
   return controlScores[control] + frequencyScores[frequency]
 }
 
 export function scoreHazards(hazards: HazardAssessment[]): number {
   return hazards.reduce((total, hazard) => total + hazard.score, 0)
+}
+
+export function inferHazardCategory(hazardName: string): HazardCategory {
+  const key = hazardName.toLowerCase()
+
+  if ([
+    'chemical exposure',
+    'respiratory sensitizers',
+    'respiratory irritants',
+    'fibrogenic dust',
+    'cmr substances',
+    'cytotoxic agents',
+    'skin contact',
+    'wet work',
+    'dermal irritants/sensitisers',
+    'dust',
+  ].includes(key)) return 'Chemical'
+
+  if (['biological agents', 'sharps'].includes(key)) return 'Biological'
+
+  if ([
+    'noise',
+    'hand arm vibration',
+    'machinery',
+    'heat',
+    'cold',
+    'uv',
+    'weather exposure',
+    'visual demands',
+  ].includes(key)) return 'Physical'
+
+  if (['dse', 'ergonomics', 'manual handling', 'patient handling', 'repetitive tasks'].includes(key)) return 'Ergonomic'
+
+  if (['psychosocial demands'].includes(key)) return 'Psychosocial'
+
+  return 'General'
 }
 
 export function getFunctionalAssessmentLevel(modifiers: Modifier[]): 1 | 3 {
@@ -85,6 +160,9 @@ export function generateRecommendations(
     modifiers.includes('Respirator Required')) {
     recommendations.add('Review respiratory risks; consider baseline respiratory questionnaire and spirometry.')
   }
+  if (hazardNames.some((name) => ['Respiratory Irritants', 'Fibrogenic Dust'].includes(name))) {
+    recommendations.add('Assess for chronic respiratory irritation/fibrogenic risk and consider enhanced respiratory surveillance.')
+  }
   if (hazardNames.some((name) => ['Manual Handling', 'Patient Handling'].includes(name))) {
     recommendations.add('Provide manual-handling training and assess musculoskeletal symptoms at baseline.')
   }
@@ -93,6 +171,12 @@ export function generateRecommendations(
   }
   if (hazardNames.some((name) => ['Wet Work', 'Skin Contact'].includes(name))) {
     recommendations.add('Offer skin-health education and periodic skin surveillance.')
+  }
+  if (hazardNames.some((name) => ['Dermal Irritants/Sensitisers'].includes(name))) {
+    recommendations.add('Consider targeted dermatology surveillance where persistent irritant/sensitiser exposure is plausible.')
+  }
+  if (hazardNames.some((name) => ['CMR Substances', 'Cytotoxic Agents'].includes(name))) {
+    recommendations.add('Escalate to specialist review for CMR/cytotoxic exposure pathway confirmation.')
   }
   if (hazardNames.some((name) => ['Heat', 'Cold', 'UV', 'Weather Exposure'].includes(name))) {
     recommendations.add('Review environmental exposure controls, hydration, thermal protection and skin protection.')

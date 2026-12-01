@@ -50,8 +50,10 @@ import {
   controlOptions,
   frequencyOptions,
   generateHazards,
+  getConditionalHazards,
   generateRecommendations,
   getFunctionalAssessmentLevel,
+  inferHazardCategory,
   scoreHazard,
 } from './utils/assessment'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
@@ -61,6 +63,7 @@ import {
   type ControlType,
   type ExposureFrequency,
   type HazardAssessment,
+  type HazardRefinement,
   type Modifier,
   type ProfileStatus,
   type RoleCategory,
@@ -68,6 +71,12 @@ import {
   type ReviewStatus,
 } from './types'
 import { getRefinementSummaryStats } from './utils/summary'
+import {
+  buildDefaultRefinementForHazard,
+  isHavHazardName,
+  isNoiseHazardName,
+  isRefinementComplete,
+} from './utils/refinement'
 
 const theme = createTheme({
   palette: {
@@ -229,24 +238,85 @@ function ProfileWizard() {
   const [hazards, setHazards] = useState<HazardAssessment[]>(existing?.hazards ?? [])
   const [error, setError] = useState('')
   const steps = ['Profile details', 'Role selection', 'Modifiers', 'Hazard assessment', 'Review & submit']
+  const exposureCredibilityOptions: HazardRefinement['exposure_credibility'][] = ['high', 'medium', 'low', 'unknown']
+  const earlyDetectionOptions: HazardRefinement['early_detection'][] = ['available', 'limited', 'none', 'unknown']
+  const peakExposureOptions: HazardRefinement['non_routine_peak_exposure'][] = ['yes', 'no', 'unknown']
+  const dustTypeOptions: NonNullable<HazardRefinement['dust_type']>[] = ['respirable', 'inhalable', 'mixed', 'unknown']
+  const bioContainmentOptions: NonNullable<HazardRefinement['bio_containment_level']>[] = ['bsl1', 'bsl2', 'bsl3', 'unknown']
+  const thresholdBandOptions: NonNullable<HazardRefinement['noise_threshold_band']>[] = ['below', 'near', 'above', 'unknown']
+
   const toggle = <T extends string>(value: T, values: T[], setValues: (items: T[]) => void) => setValues(values.includes(value) ? values.filter((item) => item !== value) : [...values, value])
-  const selectRoles = (next: RoleCategory[]) => {
-    setRoles(next)
-    const names = generateHazards(next)
-    setHazards(names.map((hazardName) => existing?.hazards.find((hazard) => hazard.name === hazardName) ?? ({
+  const optionalHazards = getConditionalHazards(roles).filter((name) => !hazards.some((hazard) => hazard.name === name))
+
+  const createHazardFromName = (hazardName: string): HazardAssessment => {
+    const category = inferHazardCategory(hazardName)
+    const base: HazardAssessment = {
       id: hazardName.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-'),
       name: hazardName,
       controlType: 'Unknown',
       exposureFrequency: 'Unknown',
       score: scoreHazard('Unknown', 'Unknown'),
-      generatedAutomatically: true,
-    })))
+      generatedAutomatically: false,
+      category,
+      refinement: buildDefaultRefinementForHazard(category, hazardName),
+    }
+    return {
+      ...base,
+      refinementComplete: isRefinementComplete(base),
+    }
+  }
+  const selectRoles = (next: RoleCategory[]) => {
+    setRoles(next)
+    const names = generateHazards(next)
+    setHazards(names.map((hazardName) => {
+      const matched = existing?.hazards.find((hazard) => hazard.name === hazardName)
+      const category = inferHazardCategory(hazardName)
+      const base = matched ?? {
+        ...createHazardFromName(hazardName),
+        generatedAutomatically: true,
+      }
+      const withRefinement: HazardAssessment = {
+        ...base,
+        category,
+        refinement: matched?.refinement ?? buildDefaultRefinementForHazard(category, hazardName),
+      }
+      return {
+        ...withRefinement,
+        refinementComplete: isRefinementComplete(withRefinement),
+      }
+    }))
+  }
+  const addOptionalHazard = (hazardName: string) => {
+    setHazards((items) => {
+      if (items.some((hazard) => hazard.name === hazardName)) return items
+      return [...items, createHazardFromName(hazardName)]
+    })
   }
   const updateHazard = (idValue: string, field: 'controlType' | 'exposureFrequency', value: ControlType | ExposureFrequency) => {
     setHazards((items) => items.map((hazard) => {
       if (hazard.id !== idValue) return hazard
       const updated = { ...hazard, [field]: value }
-      return { ...updated, score: scoreHazard(updated.controlType, updated.exposureFrequency) }
+      const withScore = { ...updated, score: scoreHazard(updated.controlType, updated.exposureFrequency) }
+      return { ...withScore, refinementComplete: isRefinementComplete(withScore) }
+    }))
+  }
+  const updateHazardRefinement = <K extends keyof HazardRefinement>(idValue: string, field: K, value: NonNullable<HazardRefinement[K]>) => {
+    setHazards((items) => items.map((hazard) => {
+      if (hazard.id !== idValue) return hazard
+      const category = hazard.category ?? inferHazardCategory(hazard.name)
+      const nextRefinement = {
+        ...(hazard.refinement ?? buildDefaultRefinementForHazard(category, hazard.name)),
+        [field]: value,
+      } as HazardRefinement
+      const updated: HazardAssessment = {
+        ...hazard,
+        category,
+        refinement: nextRefinement,
+      }
+      return {
+        ...updated,
+        refinementComplete: isRefinementComplete(updated),
+      }
     }))
   }
   const riskScore = hazards.reduce((total, hazard) => total + hazard.score, 0)
@@ -256,6 +326,7 @@ function ProfileWizard() {
   const advance = () => {
     if (step === 0 && !name.trim()) return setError('Add a profile name to continue.')
     if (step === 1 && roles.length === 0) return setError('Select at least one role category.')
+    if (step === 3 && hazards.some((hazard) => !hazard.refinementComplete)) return setError('Complete hazard refinement fields before continuing.')
     setError('')
     setStep((current) => Math.min(current + 1, steps.length - 1))
   }
@@ -289,7 +360,99 @@ function ProfileWizard() {
         {step === 0 && <div className="step-panel"><div className="step-icon"><WorkOutlined /></div><Typography variant="h5">Start with the role</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Give this profile a clear name and describe the work it covers.</Typography><div className="form-stack"><TextField label="Profile name" required fullWidth placeholder="e.g. Maintenance Technician" value={name} onChange={(event) => setName(event.target.value)} /><TextField label="Role description" fullWidth multiline minRows={4} placeholder="Describe the main responsibilities, work environment and typical tasks..." value={description} onChange={(event) => setDescription(event.target.value)} /></div></div>}
         {step === 1 && <div className="step-panel"><div className="step-icon"><WorkOutlined /></div><Typography variant="h5">What kind of work is involved?</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Select every category that applies. We’ll use these to generate a starting hazard list.</Typography><div className="selection-grid">{roleOptions.map((role) => <SelectionCard key={role} label={role} checked={roles.includes(role)} onClick={() => selectRoles(roles.includes(role) ? roles.filter((item) => item !== role) : [...roles, role])} />)}</div></div>}
         {step === 2 && <div className="step-panel"><div className="step-icon"><ShieldOutlined /></div><Typography variant="h5">Any additional role modifiers?</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Choose additional conditions or responsibilities that affect how this role is assessed.</Typography><div className="selection-grid">{modifierOptions.map((modifier) => <SelectionCard key={modifier} label={modifier} checked={modifiers.includes(modifier)} onClick={() => toggle(modifier, modifiers, setModifiers)} />)}</div><Alert severity="info" sx={{ mt: 2 }}>Driving, working at height, confined spaces and emergency response assign Functional Assessment Level 3.</Alert></div>}
-        {step === 3 && <div className="step-panel"><div className="step-icon"><WarningAmberOutlined /></div><Typography variant="h5">Assess the generated hazards</Typography><Typography color="text.secondary" sx={{ mb: 2 }}>Choose the primary control and exposure frequency for each hazard. Scores update automatically.</Typography><div className="hazard-editor">{hazards.map((hazard) => <div className="hazard-row" key={hazard.id}><div className="hazard-title"><span className="hazard-bullet" /><strong>{hazard.name}</strong><small>Auto-generated</small></div><FormControl size="small"><InputLabel>Control type</InputLabel><Select label="Control type" value={hazard.controlType} onChange={(event) => updateHazard(hazard.id, 'controlType', event.target.value as ControlType)}>{controlOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl><FormControl size="small"><InputLabel>Frequency</InputLabel><Select label="Frequency" value={hazard.exposureFrequency} onChange={(event) => updateHazard(hazard.id, 'exposureFrequency', event.target.value as ExposureFrequency)}>{frequencyOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl><div className={`hazard-score ${hazard.score > 0 ? 'positive' : hazard.score < 0 ? 'negative' : ''}`}>{hazard.score > 0 ? '+' : ''}{hazard.score}</div></div>)}</div><div className="risk-total"><span>Total risk score</span><strong>{riskScore}</strong></div></div>}
+        {step === 3 && (
+          <div className="step-panel">
+            <div className="step-icon"><WarningAmberOutlined /></div>
+            <Typography variant="h5">Assess and refine the generated hazards</Typography>
+            <Typography color="text.secondary" sx={{ mb: 2 }}>
+              Set control/frequency first, then complete conditional refinement fields for each hazard.
+            </Typography>
+            {optionalHazards.length > 0 && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Optional hazards to consider for selected roles:
+                <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
+                  {optionalHazards.map((hazardName) => (
+                    <Button key={hazardName} size="small" variant="outlined" onClick={() => addOptionalHazard(hazardName)}>
+                      + {hazardName}
+                    </Button>
+                  ))}
+                </Stack>
+              </Alert>
+            )}
+            <div className="hazard-editor">
+              {hazards.map((hazard) => (
+                <div className="hazard-refinement-card" key={hazard.id}>
+                  <div className="hazard-row">
+                    <div className="hazard-title"><span className="hazard-bullet" /><strong>{hazard.name}</strong><small>{hazard.category ?? 'General'} · Auto-generated</small></div>
+                    <FormControl size="small"><InputLabel>Control type</InputLabel><Select label="Control type" value={hazard.controlType} onChange={(event) => updateHazard(hazard.id, 'controlType', event.target.value as ControlType)}>{controlOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
+                    <FormControl size="small"><InputLabel>Frequency</InputLabel><Select label="Frequency" value={hazard.exposureFrequency} onChange={(event) => updateHazard(hazard.id, 'exposureFrequency', event.target.value as ExposureFrequency)}>{frequencyOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl>
+                    <div className={`hazard-score ${hazard.score > 0 ? 'positive' : hazard.score < 0 ? 'negative' : ''}`}>{hazard.score > 0 ? '+' : ''}{hazard.score}</div>
+                  </div>
+                  <div className="hazard-refinement-grid">
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Exposure credibility</InputLabel>
+                      <Select label="Exposure credibility" value={hazard.refinement?.exposure_credibility ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'exposure_credibility', event.target.value as HazardRefinement['exposure_credibility'])}>
+                        {exposureCredibilityOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Early detection</InputLabel>
+                      <Select label="Early detection" value={hazard.refinement?.early_detection ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'early_detection', event.target.value as HazardRefinement['early_detection'])}>
+                        {earlyDetectionOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                      </Select>
+                    </FormControl>
+                    <FormControl size="small" fullWidth>
+                      <InputLabel>Non-routine peak exposure</InputLabel>
+                      <Select label="Non-routine peak exposure" value={hazard.refinement?.non_routine_peak_exposure ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'non_routine_peak_exposure', event.target.value as HazardRefinement['non_routine_peak_exposure'])}>
+                        {peakExposureOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                      </Select>
+                    </FormControl>
+
+                    {hazard.category === 'Chemical' && (
+                      <FormControl size="small" fullWidth>
+                        <InputLabel>Dust type</InputLabel>
+                        <Select label="Dust type" value={hazard.refinement?.dust_type ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'dust_type', event.target.value as NonNullable<HazardRefinement['dust_type']>)}>
+                          {dustTypeOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                        </Select>
+                      </FormControl>
+                    )}
+
+                    {hazard.category === 'Biological' && (
+                      <FormControl size="small" fullWidth>
+                        <InputLabel>Bio containment level</InputLabel>
+                        <Select label="Bio containment level" value={hazard.refinement?.bio_containment_level ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'bio_containment_level', event.target.value as NonNullable<HazardRefinement['bio_containment_level']>)}>
+                          {bioContainmentOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                        </Select>
+                      </FormControl>
+                    )}
+
+                    {hazard.category === 'Physical' && isNoiseHazardName(hazard.name) && (
+                        <FormControl size="small" fullWidth>
+                          <InputLabel>Noise threshold band</InputLabel>
+                          <Select label="Noise threshold band" value={hazard.refinement?.noise_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'noise_threshold_band', event.target.value as NonNullable<HazardRefinement['noise_threshold_band']>)}>
+                            {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                          </Select>
+                        </FormControl>
+                    )}
+
+                    {hazard.category === 'Physical' && isHavHazardName(hazard.name) && (
+                        <FormControl size="small" fullWidth>
+                          <InputLabel>HAV threshold band</InputLabel>
+                          <Select label="HAV threshold band" value={hazard.refinement?.hav_threshold_band ?? 'unknown'} onChange={(event) => updateHazardRefinement(hazard.id, 'hav_threshold_band', event.target.value as NonNullable<HazardRefinement['hav_threshold_band']>)}>
+                            {thresholdBandOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}
+                          </Select>
+                        </FormControl>
+                    )}
+                  </div>
+                  <div className={`hazard-refinement-status ${hazard.refinementComplete ? 'complete' : 'incomplete'}`}>
+                    {hazard.refinementComplete ? 'Refinement complete' : 'Refinement incomplete'}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="risk-total"><span>Total risk score</span><strong>{riskScore}</strong></div>
+          </div>
+        )}
         {step === 4 && (
           <div className="step-panel">
             <div className="step-icon"><VerifiedOutlined /></div>
@@ -378,6 +541,12 @@ function HazardsPage() {
     ['Machinery','Manufacturing/Production · Maintenance/Engineering','Risk-based review'],
     ['Chemical Exposure','Manufacturing · Maintenance · Laboratory · Chemical Handling','Respiratory / skin surveillance'],
     ['Dust','Manufacturing/Production · Maintenance/Engineering','Respiratory surveillance'],
+    ['Fibrogenic Dust','Manufacturing/Production · Maintenance/Engineering · Chemical Handling','Enhanced respiratory surveillance / specialist escalation'],
+    ['Respiratory Irritants','Manufacturing/Production · Maintenance/Engineering · Laboratory · Chemical Handling','Respiratory health review and control check'],
+    ['Respiratory Sensitizers','Manufacturing/Production · Maintenance/Engineering · Chemical Handling','Respiratory sensitisation surveillance'],
+    ['Dermal Irritants/Sensitisers','Manufacturing/Production · Maintenance/Engineering · Chemical Handling','Skin surveillance and control review'],
+    ['CMR Substances','Manufacturing/Production · Maintenance/Engineering · Laboratory · Chemical Handling','Specialist review required pathway'],
+    ['Cytotoxic Agents','Laboratory Work','Specialist review and controlled handling pathway'],
     ['Biological Agents','Laboratory Work · Healthcare/Biological','Immunisation / infection surveillance'],
     ['Sharps','Laboratory Work · Healthcare/Biological','Exposure incident process'],
     ['Heat / Cold / UV','Outdoor/Environmental','Thermal and skin protection'],

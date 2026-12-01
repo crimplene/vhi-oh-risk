@@ -16,7 +16,7 @@ With this baseline, implement step 1. Ask for confirmation on business logic / f
 
 Collecting workspace informationReviewed against background.md, the current Vite app has major functional gaps versus the spec.
 
-## Key gaps to add
+### Key gaps to add
 
 1. **Input model is incomplete**
    - Current inputs in `types.Modifier`, `types.RoleCategory`, and `types.HazardAssessment` do not capture required exposure fields from the spec (enclosure, engineering verification, monitoring data, PPE reliance, non-routine tasks, etc.).
