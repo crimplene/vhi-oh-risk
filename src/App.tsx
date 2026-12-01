@@ -67,6 +67,7 @@ import {
   type RoleProfile,
   type ReviewStatus,
 } from './types'
+import { getRefinementSummaryStats } from './utils/summary'
 
 const theme = createTheme({
   palette: {
@@ -251,6 +252,7 @@ function ProfileWizard() {
   const riskScore = hazards.reduce((total, hazard) => total + hazard.score, 0)
   const functionalLevel = getFunctionalAssessmentLevel(modifiers)
   const recommendations = generateRecommendations(hazards, modifiers, riskScore)
+  const refinementStats = getRefinementSummaryStats(hazards)
   const advance = () => {
     if (step === 0 && !name.trim()) return setError('Add a profile name to continue.')
     if (step === 1 && roles.length === 0) return setError('Select at least one role category.')
@@ -277,7 +279,7 @@ function ProfileWizard() {
     saveProfile(profile)
     navigate(submit ? '/reviews' : '/profiles')
   }
-  return <>
+  return <div className="wizard-page">
     <div className="wizard-back"><Button component={Link} to="/profiles" startIcon={<ChevronLeft />} color="inherit">Back to profiles</Button></div>
     <PageHeading eyebrow="PROFILE BUILDER" title={existing ? 'Edit role profile' : 'Create a role profile'} description="Work through each step to build a thoughtful, review-ready assessment." />
     <Card className="wizard-card"><CardContent>
@@ -288,12 +290,28 @@ function ProfileWizard() {
         {step === 1 && <div className="step-panel"><div className="step-icon"><WorkOutlined /></div><Typography variant="h5">What kind of work is involved?</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Select every category that applies. We’ll use these to generate a starting hazard list.</Typography><div className="selection-grid">{roleOptions.map((role) => <SelectionCard key={role} label={role} checked={roles.includes(role)} onClick={() => selectRoles(roles.includes(role) ? roles.filter((item) => item !== role) : [...roles, role])} />)}</div></div>}
         {step === 2 && <div className="step-panel"><div className="step-icon"><ShieldOutlined /></div><Typography variant="h5">Any additional role modifiers?</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Choose additional conditions or responsibilities that affect how this role is assessed.</Typography><div className="selection-grid">{modifierOptions.map((modifier) => <SelectionCard key={modifier} label={modifier} checked={modifiers.includes(modifier)} onClick={() => toggle(modifier, modifiers, setModifiers)} />)}</div><Alert severity="info" sx={{ mt: 2 }}>Driving, working at height, confined spaces and emergency response assign Functional Assessment Level 3.</Alert></div>}
         {step === 3 && <div className="step-panel"><div className="step-icon"><WarningAmberOutlined /></div><Typography variant="h5">Assess the generated hazards</Typography><Typography color="text.secondary" sx={{ mb: 2 }}>Choose the primary control and exposure frequency for each hazard. Scores update automatically.</Typography><div className="hazard-editor">{hazards.map((hazard) => <div className="hazard-row" key={hazard.id}><div className="hazard-title"><span className="hazard-bullet" /><strong>{hazard.name}</strong><small>Auto-generated</small></div><FormControl size="small"><InputLabel>Control type</InputLabel><Select label="Control type" value={hazard.controlType} onChange={(event) => updateHazard(hazard.id, 'controlType', event.target.value as ControlType)}>{controlOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl><FormControl size="small"><InputLabel>Frequency</InputLabel><Select label="Frequency" value={hazard.exposureFrequency} onChange={(event) => updateHazard(hazard.id, 'exposureFrequency', event.target.value as ExposureFrequency)}>{frequencyOptions.map((option) => <MenuItem key={option} value={option}>{option}</MenuItem>)}</Select></FormControl><div className={`hazard-score ${hazard.score > 0 ? 'positive' : hazard.score < 0 ? 'negative' : ''}`}>{hazard.score > 0 ? '+' : ''}{hazard.score}</div></div>)}</div><div className="risk-total"><span>Total risk score</span><strong>{riskScore}</strong></div></div>}
-        {step === 4 && <div className="step-panel"><div className="step-icon"><VerifiedOutlined /></div><Typography variant="h5">Ready for clinical review</Typography><Typography color="text.secondary" sx={{ mb: 3 }}>Check the profile summary before submitting.</Typography><div className="review-summary-grid"><div><span className="summary-label">PROFILE</span><strong>{name || 'Untitled profile'}</strong><p>{description || 'No role description provided.'}</p></div><div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div><div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{modifiers.length ? modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : <span>None selected</span>}</div></div><div><span className="summary-label">ASSESSMENT</span><div className="assessment-metrics"><span><small>Hazards</small><strong>{hazards.length}</strong></span><span><small>Risk score</small><strong>{riskScore}</strong></span><span><small>Functional level</small><strong>{functionalLevel}</strong></span></div></div><div className="recommendation-preview"><span className="summary-label">MOCK CLINICAL RECOMMENDATIONS</span>{recommendations.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}</div></div></div>}
+        {step === 4 && (
+          <div className="step-panel">
+            <div className="step-icon"><VerifiedOutlined /></div>
+            <Typography variant="h5">Ready for clinical review</Typography>
+            <Typography color="text.secondary" sx={{ mb: 3 }}>Check the profile summary before submitting.</Typography>
+            <div className="review-summary-grid">
+              <div><span className="summary-label">PROFILE</span><strong>{name || 'Untitled profile'}</strong><p>{description || 'No role description provided.'}</p></div>
+              <div><span className="summary-label">ROLE CATEGORIES</span><div className="chips-wrap">{roles.map((role) => <Chip key={role} label={role} size="small" />)}</div></div>
+              <div><span className="summary-label">MODIFIERS</span><div className="chips-wrap">{modifiers.length ? modifiers.map((modifier) => <Chip key={modifier} label={modifier} size="small" variant="outlined" />) : <span>None selected</span>}</div></div>
+              <div><span className="summary-label">ASSESSMENT</span><div className="assessment-metrics"><span><small>Hazards</small><strong>{hazards.length}</strong></span><span><small>Risk score</small><strong>{riskScore}</strong></span><span><small>Functional level</small><strong>{functionalLevel}</strong></span></div></div>
+              <div className="recommendation-preview"><span className="summary-label">MOCK CLINICAL RECOMMENDATIONS</span>{recommendations.map((item) => <div className="recommendation-line" key={item}><VerifiedOutlined />{item}</div>)}</div>
+            </div>
+            <Typography color="text.secondary" sx={{ mt: 2 }}>
+              Hazard refinement complete: {refinementStats.complete}/{refinementStats.total} ({refinementStats.percent}%)
+            </Typography>
+          </div>
+        )}
+        </div>
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
         <div className="wizard-footer"><Button color="inherit" disabled={step === 0} onClick={() => setStep((current) => current - 1)} startIcon={<ChevronLeft />}>Previous</Button><div className="wizard-footer-right">{step === 4 && <Button onClick={() => save(false)}>Save draft</Button>}{step < 4 ? <Button variant="contained" onClick={advance} endIcon={<ChevronRight />}>Continue</Button> : <Button variant="contained" onClick={() => save(true)} startIcon={<AssignmentTurnedInOutlined />}>Submit for review</Button>}</div></div>
-      </div>
     </CardContent></Card>
-  </>
+  </div>
 }
 
 function SelectionCard({ label, checked, onClick }: { label: string; checked: boolean; onClick: () => void }) {
