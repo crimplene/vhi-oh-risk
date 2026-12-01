@@ -102,6 +102,43 @@ export interface HazardAssessment {
   refinementComplete?: boolean
 }
 
+export type OutcomeType = 'NO_SURVEILLANCE' | 'SURVEILLANCE_REQUIRED' | 'SPECIALIST_REVIEW_REQUIRED'
+export type ExposureEffectiveness = 'highly_effective' | 'generally_effective' | 'limited_variable' | 'minimal_ineffective'
+export type CredibleExposure = 'TRUE' | 'FALSE' | 'UNCERTAIN'
+
+export interface SurveillanceItem {
+  type: string
+  default_interval_months: number
+  early_review_months: number
+  reversion_interval_months: number
+}
+
+export interface HazardDecisionTrace {
+  hazard_name: string
+  category: HazardCategory
+  effectiveness: ExposureEffectiveness
+  credible_exposure: CredibleExposure
+  early_detection: boolean
+  outcome: OutcomeType
+  rationale: string[]
+}
+
+export interface DecisionOutput {
+  outcome_type: OutcomeType
+  functional_assessment_level: 1 | 3
+  baseline: string[]
+  periodic_surveillance: SurveillanceItem[]
+  early_review: {
+    recommended: boolean
+    months?: number
+    reason?: string
+  }
+  triggered_actions: string[]
+  specialist_review_required: boolean
+  rationale: string[]
+  hazard_decisions: HazardDecisionTrace[]
+}
+
 export interface RoleProfile {
   id: string
   name: string
@@ -119,4 +156,5 @@ export interface RoleProfile {
   submittedAt?: string
   clinicalNotes?: string
   inputModel?: InputLayerContract
+  decisionOutput?: DecisionOutput
 }
