@@ -21,6 +21,23 @@ npm run build
 npm run lint
 ```
 
+## Run with Docker
+
+Build and run with Docker:
+
+```sh
+docker build -t vhi-oh-risk:local .
+docker run --rm -p 8080:80 vhi-oh-risk:local
+```
+
+Or run with Docker Compose:
+
+```sh
+docker compose up --build
+```
+
+Then open `http://localhost:8080`.
+
 ## Included workflows
 
 - Dashboard metrics for created, submitted, and pending profiles
